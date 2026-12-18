@@ -3,10 +3,10 @@
 [package]
 name = "soulshale-sleeper"
 description = "Skip the night by sleeping or voting, as a Soulshale plugin."
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.99.0"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 publish = false
 
 [lib]

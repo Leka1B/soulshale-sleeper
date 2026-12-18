@@ -4,15 +4,18 @@ A native [Soulshale](https://github.com/hthoene/soulshale) plugin that skips the
 sleeping: configurable percentage, animated or delayed skip, optional per-world voting,
 commands, permissions, and customizable messages.
 
-This is a rewrite of [Sleeper](https://github.com/hraponssi/Sleeper) by Hraponssi (a
-Paper/Folia/Spigot Java plugin) for Soulshale's native plugin API. It is a separate project,
-not an official Sleeper release. Version 1.0.0.
+This is an independent rewrite of [Sleeper](https://github.com/hraponssi/Sleeper) by
+Hraponssi (a Paper/Folia/Spigot Java plugin) for Soulshale's native plugin API. It is not an
+official Sleeper release and is not affiliated with its author. Version 1.0.1.
 
 ## What stayed the same
 
+Behavior carried over from Sleeper; tested scope and remaining differences are recorded in
+[`VERIFICATION.md`](VERIFICATION.md).
+
 - Sleep-based skipping per world: required percentage of eligible players, `ceil` count
   rounding, 0-eligible treated as 1, ignored/creative/spectator players excluded.
-- Skip behavior: animated advance by `skip_speed` toward `day_time`, non-animated 2-second
+- Skip behavior: animated advance by `skip_speed` toward `day_time`, non-animated 6-second
   delayed time set, weather clearing, day-start reset of sleepers and skip cooldown.
 - Timing and notices: `night_time`, delayed sleep (`delay_sleep`, `delay_seconds`),
   action bar routing (`actionbar_messages`), persistent sleep info
@@ -119,6 +122,6 @@ libraries into `soulshale-sleeper-<version>.soul`, and publishes the release wit
 
 ## License
 
-GNU General Public License v3.0 or later, same as the original Sleeper plugin by
-Hraponssi. Contributions are licensed under the same terms. See [`LICENSE`](LICENSE) and
-[`NOTICE`](NOTICE).
+GNU General Public License v3.0 (version 3 only, `GPL-3.0-only`), same as the original
+Sleeper plugin by Hraponssi. Contributions are licensed under the same terms. See
+[`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

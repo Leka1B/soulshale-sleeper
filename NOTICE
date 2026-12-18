@@ -1,9 +1,7 @@
 soulshale-sleeper
-A native Soulshale rewrite of Sleeper (https://github.com/hraponssi/Sleeper).
-Licensed under the GNU General Public License, version 3 or later (see LICENSE).
-
-Soulshale
-Copyright 2026 Hannes Thöne
+An independent native Soulshale rewrite of Sleeper (https://github.com/hraponssi/Sleeper)
+by Hraponssi.
+Licensed under the GNU General Public License, version 3 (see LICENSE).
 
 Minecraft
 ---------
