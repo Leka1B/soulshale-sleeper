@@ -23,6 +23,7 @@ struct FakeHost {
     settings: RefCell<Result<Settings, String>>,
     ignored_load: RefCell<HashSet<PlayerId>>,
     saved_ignored: RefCell<Option<HashSet<PlayerId>>>,
+    save_error: RefCell<Option<String>>,
     warnings: RefCell<Vec<String>>,
     quiet: std::cell::Cell<bool>,
 }
@@ -42,6 +43,7 @@ impl Default for FakeHost {
             settings: RefCell::new(Ok(Settings::default())),
             ignored_load: RefCell::new(HashSet::new()),
             saved_ignored: RefCell::new(None),
+            save_error: RefCell::new(None),
             warnings: RefCell::new(Vec::new()),
             quiet: std::cell::Cell::new(false),
         }
@@ -183,8 +185,12 @@ impl Host for FakeHost {
         self.ignored_load.borrow().clone()
     }
 
-    fn save_ignored(&self, ignored: &HashSet<PlayerId>) {
+    fn save_ignored(&self, ignored: &HashSet<PlayerId>) -> std::result::Result<(), String> {
+        if let Some(error) = self.save_error.borrow().as_ref() {
+            return Err(error.clone());
+        }
         *self.saved_ignored.borrow_mut() = Some(ignored.clone());
+        Ok(())
     }
 
     fn log_warn(&self, message: &str) {
@@ -346,7 +352,7 @@ fn ignored_bed_enter_is_silent() {
     let (host, w) = world_host();
     let mut model = model_with(|s| s.skip_percentage = 100);
     let a = join(&host, &mut model, 1, w, survival(), "A");
-    model.set_ignored(&host, a, true);
+    model.set_ignored(&host, a, true).expect("save ignored");
     let before = host.sent().len();
     assert!(!model.on_bed_enter(&host, a, w));
     assert_eq!(host.sent().len(), before);
@@ -1265,8 +1271,10 @@ fn join_ignored_notice_has_filled_placeholders() {
     let b = join(&host, &mut model, 2, w, survival(), "B");
     let _c = join(&host, &mut model, 3, w, survival(), "C");
     model.on_bed_enter(&host, a, w);
-    model.set_ignored(&host, a, true);
-    model.set_ignored(&host, pid(4), true);
+    model.set_ignored(&host, a, true).expect("save ignored");
+    model
+        .set_ignored(&host, pid(4), true)
+        .expect("save ignored");
     let d = join(&host, &mut model, 4, w, survival(), "D");
     let sent = host.sent();
     let notice = sent
@@ -1451,6 +1459,7 @@ fn completions_filter_by_permission_and_prefix() {
         vec!["yes", "no", "votes"]
     );
     assert_eq!(commands::completions(&host, sender, &[], "y"), vec!["yes"]);
+    assert_eq!(commands::completions(&host, sender, &[], "Y"), vec!["yes"]);
     host.grant(a, "sleeper.ignore");
     host.grant(a, "sleeper.data");
     host.grant(a, "sleeper.reload");
@@ -1460,8 +1469,14 @@ fn completions_filter_by_permission_and_prefix() {
     assert!(all.contains(&"debug".to_owned()));
     let names = commands::completions(&host, sender, &["ignore"], "A");
     assert_eq!(names, vec!["Alice"]);
+    let names = commands::completions(&host, sender, &["ignore"], "a");
+    assert_eq!(names, vec!["Alice"]);
     let states = commands::completions(&host, sender, &["ignore", "Alice"], "T");
     assert_eq!(states, vec!["TRUE"]);
+    let states = commands::completions(&host, sender, &["ignore", "Alice"], "t");
+    assert_eq!(states, vec!["TRUE"]);
+    let states = commands::completions(&host, sender, &["ignore", "Alice"], "f");
+    assert_eq!(states, vec!["FALSE"]);
     let none = commands::completions(&host, sender, &["ignore", "Alice"], "");
     assert_eq!(none, vec!["TRUE", "FALSE"]);
 }
@@ -1560,4 +1575,241 @@ fn native_format_message_is_json() {
 fn world_state_fits_budget() {
     assert!(std::mem::size_of::<WorldState>() <= 256);
     assert!(std::mem::size_of::<Vote>() <= 160);
+}
+
+#[test]
+fn vote_skip_with_no_eligible_players_keeps_skip_state() {
+    let (host, w) = world_host();
+    let mut model = model_with(|s| {
+        s.vote_skip = true;
+        s.start_without_sleep = true;
+        s.skip_vote_percent = 0;
+        s.skip_percentage = 100;
+    });
+    let a = join(&host, &mut model, 1, w, survival(), "A");
+    host.grant(a, "sleeper.vote");
+    model.vote_yes(&host, a, 100, Route::Gameplay);
+    assert!(model.world(w).and_then(|ws| ws.vote.as_ref()).is_some());
+    model.on_leave(&host, a);
+    assert_eq!(model.world(w).map_or(0, |ws| ws.eligible), 0);
+    model.tick(&host, 101);
+    let ws = model.world(w).expect("skip world state");
+    assert!(ws.skip.is_some());
+    assert!(ws.vote.is_none());
+}
+
+#[test]
+fn ineligible_players_cannot_vote_and_lose_existing_votes() {
+    let (host, w) = world_host();
+    let mut model = model_with(|s| {
+        s.vote_skip = true;
+        s.start_without_sleep = true;
+        s.skip_vote_percent = 100;
+        s.skip_percentage = 100;
+        s.send_votes_on_start = false;
+    });
+    let a = join(&host, &mut model, 1, w, survival(), "A");
+    let b = join(&host, &mut model, 2, w, survival(), "B");
+    host.grant(a, "sleeper.vote");
+    host.grant(b, "sleeper.vote");
+    model.set_ignored(&host, b, true).expect("save ignored");
+    model.vote_yes(&host, b, 100, Route::Gameplay);
+    assert!(model.world(w).and_then(|ws| ws.vote.as_ref()).is_none());
+    assert!(
+        host.sent()
+            .last()
+            .expect("reply")
+            .1
+            .contains("isn't voting")
+    );
+
+    model.vote_yes(&host, a, 100, Route::Gameplay);
+    assert!(model.world(w).is_some_and(|ws| ws.vote.is_some()));
+
+    model.set_ignored(&host, b, false).expect("save ignored");
+    model.vote_yes(&host, b, 100, Route::Gameplay);
+    assert!(
+        model
+            .world(w)
+            .and_then(|ws| ws.vote.as_ref())
+            .is_some_and(|v| v.yes.contains(&b))
+    );
+
+    model.set_ignored(&host, b, true).expect("save ignored");
+    assert!(
+        model
+            .world(w)
+            .and_then(|ws| ws.vote.as_ref())
+            .is_some_and(|v| !v.yes.contains(&b))
+    );
+
+    model.set_ignored(&host, b, false).expect("save ignored");
+    model.vote_yes(&host, b, 100, Route::Gameplay);
+    model.on_game_mode_change(b, creative());
+    assert!(
+        model
+            .world(w)
+            .and_then(|ws| ws.vote.as_ref())
+            .is_some_and(|v| !v.yes.contains(&b))
+    );
+    model.vote_yes(&host, b, 100, Route::Gameplay);
+    assert!(
+        model
+            .world(w)
+            .and_then(|ws| ws.vote.as_ref())
+            .is_some_and(|v| !v.yes.contains(&b))
+    );
+
+    let (host, w) = world_host();
+    let mut model = model_with(|s| {
+        s.vote_skip = true;
+        s.start_without_sleep = true;
+        s.skip_vote_percent = 100;
+        s.skip_percentage = 100;
+        s.send_votes_on_start = false;
+    });
+    let c = join(&host, &mut model, 3, w, creative(), "C");
+    host.grant(c, "sleeper.vote");
+    model.vote_yes(&host, c, 100, Route::Gameplay);
+    assert!(model.world(w).and_then(|ws| ws.vote.as_ref()).is_none());
+    assert!(
+        host.sent()
+            .last()
+            .expect("reply")
+            .1
+            .contains("isn't voting")
+    );
+}
+
+#[test]
+fn bed_enter_during_skip_does_not_send_vote_menu_or_no_vote() {
+    let (host, w) = world_host();
+    let mut model = model_with(|s| {
+        s.vote_skip = true;
+        s.start_without_sleep = true;
+        s.skip_percentage = 50;
+        s.skip_vote_percent = 0;
+        s.skip_speed = 100;
+        s.send_votes_on_start = true;
+    });
+    let a = join(&host, &mut model, 1, w, survival(), "A");
+    let b = join(&host, &mut model, 2, w, survival(), "B");
+    host.grant(a, "sleeper.vote");
+    host.grant(b, "sleeper.vote");
+    model.now = 100;
+    model.on_bed_enter(&host, a, w);
+    assert!(model.world(w).and_then(|ws| ws.skip.as_ref()).is_some());
+
+    let before = host.sent().len();
+    model.on_bed_enter(&host, b, w);
+    let sent = host.sent();
+    for (_, text, _) in &sent[before..] {
+        assert!(!text.contains("Vote below"), "{text}");
+        assert!(!text.contains("/sleep yes"), "{text}");
+        assert!(!text.contains("/sleep no"), "{text}");
+        assert!(!text.contains("isn't voting"), "{text}");
+    }
+
+    let before = host.sent().len();
+    model.vote_yes(&host, a, 101, Route::Gameplay);
+    let sent = host.sent();
+    for (_, text, _) in &sent[before..] {
+        assert!(!text.contains("Vote below"), "{text}");
+        assert!(!text.contains("/sleep yes"), "{text}");
+        assert!(!text.contains("/sleep no"), "{text}");
+    }
+
+    host.set_time(w, 23_900);
+    model.tick(&host, 102);
+    assert!(
+        model
+            .world(w)
+            .is_some_and(|ws| ws.recently_skipped_until.is_some())
+    );
+    host.set_time(w, 13_000);
+    let c = join(&host, &mut model, 3, w, survival(), "C");
+    let before = host.sent().len();
+    model.on_bed_enter(&host, c, w);
+    let sent = host.sent();
+    for (_, text, _) in &sent[before..] {
+        assert!(!text.contains("Vote below"), "{text}");
+        assert!(!text.contains("/sleep yes"), "{text}");
+        assert!(!text.contains("/sleep no"), "{text}");
+        assert!(!text.contains("isn't voting"), "{text}");
+    }
+}
+
+#[test]
+fn persistent_sleep_info_re_renders_after_roster_changes() {
+    let (host, w) = world_host();
+    let mut model = model_with(|s| {
+        s.skip_percentage = 100;
+        s.actionbar_messages = true;
+        s.persistent_sleep_info = true;
+        s.persistence_time = 5;
+        s.broadcast_sleep_info = true;
+    });
+    let a = join(&host, &mut model, 1, w, survival(), "A");
+    let b = join(&host, &mut model, 2, w, survival(), "B");
+    model.now = 100;
+    model.on_bed_enter(&host, a, w);
+    assert!(
+        host.sent()
+            .iter()
+            .any(|(_, t, _)| t.contains("50%") && t.contains("(1)"))
+    );
+    model.on_leave(&host, b);
+    let before = host.sent().len();
+    model.tick(&host, 120);
+    let sent = host.sent();
+    let new = &sent[before..];
+    assert!(new.iter().any(|(p, t, d)| *p == a
+        && *d == Delivery::ActionBar
+        && t.contains("100%")
+        && t.contains("(1)")));
+    assert!(new.iter().all(|(_, t, _)| !t.contains("50%")));
+
+    let (host, w) = world_host();
+    let mut model = model_with(|s| {
+        s.skip_percentage = 100;
+        s.actionbar_messages = true;
+        s.persistent_sleep_info = true;
+        s.persistence_time = 5;
+        s.broadcast_sleep_info = false;
+    });
+    let a = join(&host, &mut model, 1, w, survival(), "A");
+    let b = join(&host, &mut model, 2, w, survival(), "B");
+    let _c = join(&host, &mut model, 3, w, survival(), "C");
+    model.now = 100;
+    model.on_bed_enter(&host, a, w);
+    model.on_bed_enter(&host, b, w);
+    model.on_bed_leave(&host, a, w);
+    let before = host.sent().len();
+    model.tick(&host, 120);
+    let sent = host.sent();
+    let new = &sent[before..];
+    assert!(new.iter().any(|(p, t, d)| *p == b
+        && *d == Delivery::ActionBar
+        && t.contains("33.33%")
+        && t.contains("(1)")));
+    assert!(new.iter().all(|(_, t, _)| !t.contains("66.67%")));
+    model.on_bed_leave(&host, b, w);
+    assert!(model.world(w).is_none_or(|ws| ws.latest_sleep.is_none()));
+    let before = host.sent().len();
+    model.tick(&host, 140);
+    assert_eq!(host.sent().len(), before);
+}
+
+#[test]
+fn ignore_save_failure_keeps_state_and_reports_error() {
+    let (host, w) = world_host();
+    let mut model = model_with(|_| {});
+    let _a = join(&host, &mut model, 1, w, survival(), "A");
+    let _b = join(&host, &mut model, 2, w, survival(), "B");
+    *host.save_error.borrow_mut() = Some("disk full".to_owned());
+    let reply = model.command_ignore(&host, Actor::Console, Some("B"), Some("TRUE"));
+    assert!(reply.contains("disk full"), "{reply}");
+    assert!(!model.ignored.contains(&pid(2)));
+    assert_eq!(model.world(w).map_or(0, |ws| ws.eligible), 2);
+    assert!(host.saved_ignored.borrow().is_none());
 }

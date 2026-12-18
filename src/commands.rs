@@ -30,6 +30,13 @@ fn render_template(template: &str, pairs: &[(&str, &str)]) -> String {
     out
 }
 
+fn save_ignore_failed(format: crate::config::Format, error: &str) -> String {
+    match format {
+        crate::config::Format::Native => format!("<red>Sleep ignore save failed: {error}"),
+        crate::config::Format::Legacy => format!("&cSleep ignore save failed: {error}"),
+    }
+}
+
 impl Model {
     pub fn command_help(&self, host: &impl Host, actor: Actor) -> String {
         let mut parts = Vec::new();
@@ -55,17 +62,19 @@ impl Model {
         if !actor_has_permission(host, actor, "sleeper.ignore") {
             return self.settings.messages.no_permission.clone();
         }
-        match (target, state) {
+        let (player, value, success) = match (target, state) {
             (None, _) => {
                 let Actor::Player(player) = actor else {
                     return self.settings.messages.only_players.clone();
                 };
                 if self.ignored.contains(&player) {
-                    self.set_ignored(host, player, false);
-                    self.settings.messages.self_ignore_off.clone()
+                    (
+                        player,
+                        false,
+                        self.settings.messages.self_ignore_off.clone(),
+                    )
                 } else {
-                    self.set_ignored(host, player, true);
-                    self.settings.messages.self_ignore_on.clone()
+                    (player, true, self.settings.messages.self_ignore_on.clone())
                 }
             }
             (Some(target_name), None) => {
@@ -79,16 +88,22 @@ impl Model {
                     .online_name(uuid)
                     .unwrap_or_else(|| target_name.to_owned());
                 if self.ignored.contains(&uuid) {
-                    self.set_ignored(host, uuid, false);
-                    render_template(
-                        &self.settings.messages.other_ignore_off,
-                        &[("player", &name)],
+                    (
+                        uuid,
+                        false,
+                        render_template(
+                            &self.settings.messages.other_ignore_off,
+                            &[("player", &name)],
+                        ),
                     )
                 } else {
-                    self.set_ignored(host, uuid, true);
-                    render_template(
-                        &self.settings.messages.other_ignore_on,
-                        &[("player", &name)],
+                    (
+                        uuid,
+                        true,
+                        render_template(
+                            &self.settings.messages.other_ignore_on,
+                            &[("player", &name)],
+                        ),
                     )
                 }
             }
@@ -111,25 +126,34 @@ impl Model {
                 }
                 if state_upper == "TRUE" {
                     if self.ignored.contains(&uuid) {
-                        render_template(
+                        return render_template(
                             &self.settings.messages.other_already_ignored,
                             &[("player", &name)],
-                        )
-                    } else {
-                        self.set_ignored(host, uuid, true);
+                        );
+                    }
+                    (
+                        uuid,
+                        true,
                         render_template(
                             &self.settings.messages.other_ignore_on,
                             &[("player", &name)],
-                        )
-                    }
+                        ),
+                    )
                 } else {
-                    self.set_ignored(host, uuid, false);
-                    render_template(
-                        &self.settings.messages.other_ignore_off,
-                        &[("player", &name)],
+                    (
+                        uuid,
+                        false,
+                        render_template(
+                            &self.settings.messages.other_ignore_off,
+                            &[("player", &name)],
+                        ),
                     )
                 }
             }
+        };
+        match self.set_ignored(host, player, value) {
+            Ok(()) => success,
+            Err(error) => save_ignore_failed(self.settings.format, &error),
         }
     }
 
@@ -283,6 +307,12 @@ fn format_settings_help(prefix: &str, parts: &[&str]) -> String {
     format!("{prefix}{}", parts.join(", "))
 }
 
+fn matches_prefix(value: &str, prefix: &str) -> bool {
+    value.len() >= prefix.len()
+        && value.is_char_boundary(prefix.len())
+        && value[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
 /// Suggestion list, filtered by sender permission and typed prefix.
 pub fn completions(host: &impl Host, sender: Sender, prior: &[&str], prefix: &str) -> Vec<String> {
     let actor = actor(sender);
@@ -318,7 +348,7 @@ pub fn completions(host: &impl Host, sender: Sender, prior: &[&str], prefix: &st
         }
         _ => {}
     }
-    all.retain(|s| s.starts_with(prefix));
+    all.retain(|s| matches_prefix(s, prefix));
     all
 }
 
@@ -343,16 +373,12 @@ fn reply_debug(inv: &Invocation<'_>, lines: &[String]) -> Result<()> {
 pub fn build_tree() -> Command<Sleeper> {
     let ignore_target = Command::<Sleeper>::argument("target", ArgType::Word)
         .suggests(|_this, _ctx, req| {
-            let actor = actor(req.sender());
-            let host = NativeHost;
-            if !actor_has_permission(&host, actor, "sleeper.ignore") {
-                return Ok(Vec::new());
-            }
-            Ok(host
-                .online_names()
-                .into_iter()
-                .filter(|n| n.starts_with(req.remaining()))
-                .collect())
+            Ok(completions(
+                &NativeHost,
+                req.sender(),
+                &["ignore"],
+                req.remaining(),
+            ))
         })
         .executes(|this, _ctx, inv| {
             let host = NativeHost;
@@ -365,20 +391,12 @@ pub fn build_tree() -> Command<Sleeper> {
         .then(
             Command::<Sleeper>::argument("state", ArgType::Word)
                 .suggests(|_this, _ctx, req| {
-                    let host = NativeHost;
-                    let actor = actor(req.sender());
-                    if !actor_has_permission(&host, actor, "sleeper.ignore") {
-                        return Ok(Vec::new());
-                    }
-                    let prefix = req.remaining();
-                    let mut out = Vec::new();
-                    if "TRUE".starts_with(prefix) {
-                        out.push("TRUE".to_owned());
-                    }
-                    if "FALSE".starts_with(prefix) {
-                        out.push("FALSE".to_owned());
-                    }
-                    Ok(out)
+                    Ok(completions(
+                        &NativeHost,
+                        req.sender(),
+                        &["ignore", "target"],
+                        req.remaining(),
+                    ))
                 })
                 .executes(|this, _ctx, inv| {
                     let host = NativeHost;

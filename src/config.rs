@@ -351,180 +351,129 @@ pub fn parse(text: &str, strict: bool) -> Result<Parsed, String> {
     match table.get("messages") {
         None => {}
         Some(toml::Value::Table(messages)) => {
-            let defaults = Messages::default();
             let m = &mut s.messages;
             read_message(
                 messages,
                 "sleep_info",
-                &defaults.sleep_info,
                 &mut m.sleep_info,
                 &mut parsed.warnings,
             );
-            read_message(
-                messages,
-                "ignored",
-                &defaults.ignored,
-                &mut m.ignored,
-                &mut parsed.warnings,
-            );
+            read_message(messages, "ignored", &mut m.ignored, &mut parsed.warnings);
             read_message(
                 messages,
                 "sleep_help_list",
-                &defaults.sleep_help_list,
                 &mut m.sleep_help_list,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "no_permission",
-                &defaults.no_permission,
                 &mut m.no_permission,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "player_not_found",
-                &defaults.player_not_found,
                 &mut m.player_not_found,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "self_ignore_off",
-                &defaults.self_ignore_off,
                 &mut m.self_ignore_off,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "self_ignore_on",
-                &defaults.self_ignore_on,
                 &mut m.self_ignore_on,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "other_ignore_off",
-                &defaults.other_ignore_off,
                 &mut m.other_ignore_off,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "other_ignore_on",
-                &defaults.other_ignore_on,
                 &mut m.other_ignore_on,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "other_already_ignored",
-                &defaults.other_already_ignored,
                 &mut m.other_already_ignored,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "invalid_state",
-                &defaults.invalid_state,
                 &mut m.invalid_state,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "config_reloaded",
-                &defaults.config_reloaded,
                 &mut m.config_reloaded,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "only_players",
-                &defaults.only_players,
                 &mut m.only_players,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "vote_title",
-                &defaults.vote_title,
                 &mut m.vote_title,
                 &mut parsed.warnings,
             );
-            read_message(
-                messages,
-                "vote_yes",
-                &defaults.vote_yes,
-                &mut m.vote_yes,
-                &mut parsed.warnings,
-            );
-            read_message(
-                messages,
-                "vote_no",
-                &defaults.vote_no,
-                &mut m.vote_no,
-                &mut parsed.warnings,
-            );
+            read_message(messages, "vote_yes", &mut m.vote_yes, &mut parsed.warnings);
+            read_message(messages, "vote_no", &mut m.vote_no, &mut parsed.warnings);
             read_message(
                 messages,
                 "voted_yes",
-                &defaults.voted_yes,
                 &mut m.voted_yes,
                 &mut parsed.warnings,
             );
-            read_message(
-                messages,
-                "voted_no",
-                &defaults.voted_no,
-                &mut m.voted_no,
-                &mut parsed.warnings,
-            );
-            read_message(
-                messages,
-                "no_vote",
-                &defaults.no_vote,
-                &mut m.no_vote,
-                &mut parsed.warnings,
-            );
+            read_message(messages, "voted_no", &mut m.voted_no, &mut parsed.warnings);
+            read_message(messages, "no_vote", &mut m.no_vote, &mut parsed.warnings);
             read_message(
                 messages,
                 "already_yes",
-                &defaults.already_yes,
                 &mut m.already_yes,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "already_no",
-                &defaults.already_no,
                 &mut m.already_no,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "vote_not_enabled",
-                &defaults.vote_not_enabled,
                 &mut m.vote_not_enabled,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "list_votes",
-                &defaults.list_votes,
                 &mut m.list_votes,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "skip_by_vote",
-                &defaults.skip_by_vote,
                 &mut m.skip_by_vote,
                 &mut parsed.warnings,
             );
             read_message(
                 messages,
                 "vote_timed_out",
-                &defaults.vote_timed_out,
                 &mut m.vote_timed_out,
                 &mut parsed.warnings,
             );
@@ -616,7 +565,6 @@ fn read_int(
 fn read_message(
     table: &toml::map::Map<String, toml::Value>,
     key: &str,
-    _default: &str,
     out: &mut String,
     warnings: &mut Vec<String>,
 ) {
@@ -856,6 +804,13 @@ ignored = "two"
         let (loaded, warnings) = parse_ignored(&text);
         assert_eq!(loaded, set);
         assert_eq!(warnings.len(), 0);
+
+        let mut set2 = HashSet::new();
+        set2.insert(PlayerId(RawUuid::from_u128(3)));
+        save_ignored(&dir, &set2).expect("overwrite");
+        let text = fs::read_to_string(dir.join("ignored.txt")).expect("read");
+        assert_eq!(text, "00000000-0000-0000-0000-000000000003\n");
+        assert!(!dir.join("ignored.txt.tmp").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

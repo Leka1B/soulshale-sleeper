@@ -114,10 +114,10 @@ pub trait Host {
     fn bar(&self, op: BarOp) -> Result<()>;
     /// Reads and parses `config.toml`; `strict` rejects out-of-range values.
     fn load_settings(&self, strict: bool) -> std::result::Result<Settings, String>;
-    /// Reads `ignored.txt`, logging warnings for malformed lines.
+    /// Reads `ignored.txt`, logging warnings for malformed lines and read failures other than a missing file.
     fn load_ignored(&self) -> HashSet<PlayerId>;
-    /// Atomically writes `ignored.txt`, logging write failures.
-    fn save_ignored(&self, ignored: &HashSet<PlayerId>);
+    /// Atomically writes `ignored.txt`, returning an error message on failure.
+    fn save_ignored(&self, ignored: &HashSet<PlayerId>) -> std::result::Result<(), String>;
     fn log_warn(&self, message: &str);
 }
 
@@ -140,12 +140,11 @@ pub struct PendingSleep {
     pub player: PlayerId,
     pub world: WorldId,
     pub due: u64,
-    pub token: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LatestSleep {
-    pub rendered: String,
+    pub player: PlayerId,
     pub expires: u64,
     pub next_resend: u64,
 }
@@ -209,10 +208,10 @@ pub struct Model {
     pub debug_players: HashSet<PlayerId>,
     pub scratch: String,
     pub now: u64,
+    pending_rest: Vec<PendingSleep>,
     tick_worlds: Vec<WorldId>,
     tick_votes: Vec<WorldId>,
     next_bar_id: u64,
-    next_token: u64,
 }
 
 impl Model {
@@ -226,10 +225,10 @@ impl Model {
             debug_players: HashSet::new(),
             scratch: String::new(),
             now: 0,
+            pending_rest: Vec::new(),
             tick_worlds: Vec::with_capacity(8),
             tick_votes: Vec::with_capacity(4),
             next_bar_id: 1,
-            next_token: 1,
         }
     }
 
@@ -317,6 +316,9 @@ impl Model {
             && let Some(pos) = ws.sleepers.iter().position(|u| *u == player)
         {
             ws.sleepers.remove(pos);
+            if ws.sleepers.is_empty() {
+                ws.latest_sleep = None;
+            }
             return true;
         }
         false
@@ -438,7 +440,6 @@ impl Model {
         let old = self.presence.get(&player).copied();
         if let Some(old) = old {
             self.remove_sleeper(old.world, player);
-            self.remove_pending_for(player);
             self.remove_vote(old.world, player);
             if let Some(key) = self
                 .worlds
@@ -535,6 +536,7 @@ impl Model {
             if let Some(ws) = self.worlds.get_mut(&old.world) {
                 ws.eligible = ws.eligible.saturating_sub(1);
             }
+            self.remove_vote(old.world, player);
         } else if !was && now {
             self.world_mut(old.world).eligible += 1;
         }
@@ -594,13 +596,10 @@ impl Model {
         } else {
             0
         };
-        let token = self.next_token;
-        self.next_token = self.next_token.wrapping_add(1);
         self.pending.push(PendingSleep {
             player,
             world,
             due: self.now.saturating_add(delay),
-            token,
         });
         if delay == 0 {
             self.complete_pending(host, self.now);
@@ -626,7 +625,7 @@ impl Model {
         {
             return;
         }
-        self.send_sleep_info(host, player, world, Route::Gameplay, false);
+        self.send_sleep_info(host, player, world, Route::Gameplay);
     }
 
     /// Removes the player from sleepers when toggled ignored.
@@ -639,9 +638,10 @@ impl Model {
     }
 
     fn complete_pending(&mut self, host: &impl Host, now: u64) {
-        let mut rest = Vec::with_capacity(self.pending.len());
-        let pending = std::mem::take(&mut self.pending);
-        for p in pending {
+        let mut rest = std::mem::take(&mut self.pending_rest);
+        rest.clear();
+        let mut pending = std::mem::take(&mut self.pending);
+        for p in pending.drain(..) {
             if p.due > now {
                 rest.push(p);
                 continue;
@@ -661,11 +661,10 @@ impl Model {
             if self.in_day_window(time) {
                 continue;
             }
-            if self.count_sleeper(host, p.player, p.world, now) {
-                let _ = p.token;
-            }
+            let _ = self.count_sleeper(host, p.player, p.world, now);
         }
         self.pending = rest;
+        self.pending_rest = pending;
     }
 
     fn count_sleeper(
@@ -689,7 +688,7 @@ impl Model {
             ws.sleepers.push(player);
             ws.latest_sleep = None;
         }
-        let info = self.render_sleep_info(host, player, world, true);
+        let info = self.render_sleep_info(host, player, world);
         let (count, eligible) = self
             .worlds
             .get(&world)
@@ -699,7 +698,7 @@ impl Model {
             let expires = now.saturating_add(ticks(self.settings.persistence_time));
             let ws = self.world_mut(world);
             ws.latest_sleep = Some(Box::new(LatestSleep {
-                rendered: info.clone(),
+                player,
                 expires,
                 next_resend: now.saturating_add(TICKS_PER_SECOND),
             }));
@@ -715,7 +714,13 @@ impl Model {
         let ratio = format!("{} / {}", u32::try_from(count).unwrap_or(u32::MAX), eff);
         self.send_debug(host, player, &format!("sleeping/onlineplayers : {ratio}"));
 
-        if self.settings.vote_skip {
+        if self.settings.vote_skip
+            && self.is_eligible(player)
+            && !self
+                .worlds
+                .get(&world)
+                .is_some_and(|ws| ws.skipping() || ws.recently_skipped())
+        {
             self.start_vote_for_player(host, player, now);
             self.vote_yes(host, player, now, Route::Gameplay);
         }
@@ -739,13 +744,7 @@ impl Model {
         s * 100 >= i128::from(self.settings.skip_percentage) * eff
     }
 
-    fn render_sleep_info(
-        &mut self,
-        host: &impl Host,
-        player: PlayerId,
-        world: WorldId,
-        _for_sleep: bool,
-    ) -> String {
+    fn render_sleep_info(&mut self, host: &impl Host, player: PlayerId, world: WorldId) -> String {
         let (sleepers, eligible) = self
             .worlds
             .get(&world)
@@ -777,9 +776,8 @@ impl Model {
         player: PlayerId,
         world: WorldId,
         route: Route,
-        _include_player: bool,
     ) {
-        let info = self.render_sleep_info(host, player, world, false);
+        let info = self.render_sleep_info(host, player, world);
         self.send_rendered(host, player, &info, route);
     }
 
@@ -825,18 +823,17 @@ impl Model {
         }
         let animated = self.settings.use_animation;
         self.end_vote(host, world);
-        if let Some(ws) = self.worlds.get_mut(&world) {
-            ws.sleepers.clear();
-            ws.latest_sleep = None;
-            ws.skip = Some(SkipRun {
-                animated,
-                due_tick: if animated {
-                    None
-                } else {
-                    Some(now.saturating_add(NON_ANIMATED_DELAY))
-                },
-            });
-        }
+        let ws = self.world_mut(world);
+        ws.sleepers.clear();
+        ws.latest_sleep = None;
+        ws.skip = Some(SkipRun {
+            animated,
+            due_tick: if animated {
+                None
+            } else {
+                Some(now.saturating_add(NON_ANIMATED_DELAY))
+            },
+        });
     }
 
     // ---- voting ----------------------------------------------------------
@@ -859,11 +856,6 @@ impl Model {
     }
 
     fn send_vote_menu(&mut self, host: &impl Host, player: PlayerId) {
-        if !self.settings.vote_skip {
-            let m = self.settings.messages.vote_not_enabled.clone();
-            self.send_rendered(host, player, &m, Route::Gameplay);
-            return;
-        }
         let title = self.settings.messages.vote_title.clone();
         if let Some(text) = to_text(&title, self.settings.format) {
             let _ = host.send(player, text, Delivery::Chat);
@@ -886,6 +878,14 @@ impl Model {
         let Some(world) = self.presence.get(&player).map(|p| p.world) else {
             return;
         };
+        if !self.is_eligible(player)
+            || self
+                .worlds
+                .get(&world)
+                .is_some_and(|ws| ws.skipping() || ws.recently_skipped())
+        {
+            return;
+        }
         let Ok(time) = host.world_time(world) else {
             return;
         };
@@ -897,7 +897,9 @@ impl Model {
             self.send_vote_menu(host, player);
         } else {
             self.start_vote(host, world, now, false);
-            if self.settings.send_votes_on_start {
+            if self.settings.send_votes_on_start
+                && self.worlds.get(&world).is_some_and(|ws| ws.vote.is_some())
+            {
                 for p in self.world_players(world) {
                     self.send_vote_menu(host, p);
                 }
@@ -936,7 +938,7 @@ impl Model {
         if automatic {
             ws.auto_voted_night = true;
         }
-        self.sync_vote_bar(host, world, now);
+        self.sync_vote_bar(host, world);
         if automatic && self.settings.send_votes_on_start {
             for p in self.world_players(world) {
                 self.send_vote_menu(host, p);
@@ -957,7 +959,7 @@ impl Model {
         self.cleanup_world(world);
     }
 
-    fn ensure_vote_bar(&mut self, host: &impl Host, world: WorldId, now: u64) {
+    fn ensure_vote_bar(&mut self, host: &impl Host, world: WorldId) {
         let enabled = self.settings.bossbar_vote_count;
         let Some(vote) = self.worlds.get_mut(&world).and_then(|ws| ws.vote.as_mut()) else {
             return;
@@ -994,7 +996,6 @@ impl Model {
                     shown: true,
                 });
             }
-            let _ = now;
             return;
         }
         if needs_title {
@@ -1016,11 +1017,10 @@ impl Model {
                 }
             }
         }
-        let _ = now;
     }
 
-    fn sync_vote_bar(&mut self, host: &impl Host, world: WorldId, now: u64) {
-        self.ensure_vote_bar(host, world, now);
+    fn sync_vote_bar(&mut self, host: &impl Host, world: WorldId) {
+        self.ensure_vote_bar(host, world);
     }
 
     pub fn vote_yes(&mut self, host: &impl Host, player: PlayerId, now: u64, route: Route) {
@@ -1037,6 +1037,11 @@ impl Model {
         let Some(world) = self.presence.get(&player).map(|p| p.world) else {
             return;
         };
+        if !self.is_eligible(player) {
+            let m = self.settings.messages.no_vote.clone();
+            self.send_rendered(host, player, &m, route);
+            return;
+        }
         if self.settings.start_without_sleep
             && !self.worlds.get(&world).is_some_and(|ws| ws.vote.is_some())
         {
@@ -1063,7 +1068,7 @@ impl Model {
         let m = self.settings.messages.voted_yes.clone();
         self.send_rendered(host, player, &m, route);
         self.show_votes(host, player, route);
-        self.sync_vote_bar(host, world, now);
+        self.sync_vote_bar(host, world);
     }
 
     pub fn vote_no(&mut self, host: &impl Host, player: PlayerId, now: u64, route: Route) {
@@ -1080,6 +1085,11 @@ impl Model {
         let Some(world) = self.presence.get(&player).map(|p| p.world) else {
             return;
         };
+        if !self.is_eligible(player) {
+            let m = self.settings.messages.no_vote.clone();
+            self.send_rendered(host, player, &m, route);
+            return;
+        }
         if self.settings.start_without_sleep
             && !self.worlds.get(&world).is_some_and(|ws| ws.vote.is_some())
         {
@@ -1106,7 +1116,7 @@ impl Model {
         let m = self.settings.messages.voted_no.clone();
         self.send_rendered(host, player, &m, route);
         self.show_votes(host, player, route);
-        self.sync_vote_bar(host, world, now);
+        self.sync_vote_bar(host, world);
     }
 
     pub fn show_votes(&mut self, host: &impl Host, player: PlayerId, route: Route) {
@@ -1292,7 +1302,7 @@ impl Model {
                 continue;
             }
             // bar + actionbar
-            self.sync_vote_bar(host, world, now);
+            self.sync_vote_bar(host, world);
             let actionbar_due = self
                 .worlds
                 .get(&world)
@@ -1369,23 +1379,41 @@ impl Model {
             if !due {
                 continue;
             }
-            let rendered = self
+            let Some(latest_player) = self
                 .worlds
                 .get(&world)
                 .and_then(|ws| ws.latest_sleep.as_ref())
-                .map(|l| l.rendered.clone());
-            if let Some(rendered) = rendered {
-                if self.settings.broadcast_sleep_info {
-                    self.broadcast_world(host, world, &rendered, Route::Gameplay);
-                } else {
-                    let sleepers: Vec<PlayerId> = self
-                        .worlds
-                        .get(&world)
-                        .map(|ws| ws.sleepers.clone())
-                        .unwrap_or_default();
-                    for player in sleepers {
-                        self.send_rendered(host, player, &rendered, Route::Gameplay);
-                    }
+                .map(|l| l.player)
+            else {
+                continue;
+            };
+            let (empty, render_player) =
+                self.worlds.get(&world).map_or((true, latest_player), |ws| {
+                    let render_player = if ws.sleepers.contains(&latest_player) {
+                        latest_player
+                    } else {
+                        ws.sleepers.first().copied().unwrap_or(latest_player)
+                    };
+                    (ws.sleepers.is_empty(), render_player)
+                });
+            if empty {
+                if let Some(ws) = self.worlds.get_mut(&world) {
+                    ws.latest_sleep = None;
+                }
+                self.cleanup_world(world);
+                continue;
+            }
+            let rendered = self.render_sleep_info(host, render_player, world);
+            if self.settings.broadcast_sleep_info {
+                self.broadcast_world(host, world, &rendered, Route::Gameplay);
+            } else {
+                let sleepers: Vec<PlayerId> = self
+                    .worlds
+                    .get(&world)
+                    .map(|ws| ws.sleepers.clone())
+                    .unwrap_or_default();
+                for player in sleepers {
+                    self.send_rendered(host, player, &rendered, Route::Gameplay);
                 }
             }
             if let Some(ws) = self.worlds.get_mut(&world)
@@ -1426,13 +1454,25 @@ impl Model {
 
     // ---- ignored ---------------------------------------------------------
 
-    pub fn set_ignored(&mut self, host: &impl Host, player: PlayerId, value: bool) {
+    pub fn set_ignored(
+        &mut self,
+        host: &impl Host,
+        player: PlayerId,
+        value: bool,
+    ) -> std::result::Result<(), String> {
         let was = self.ignored.contains(&player);
         if was == value {
-            return;
+            return Ok(());
         }
+        let mut next = self.ignored.clone();
         if value {
-            self.ignored.insert(player);
+            next.insert(player);
+        } else {
+            next.remove(&player);
+        }
+        host.save_ignored(&next)?;
+        self.ignored = next;
+        if value {
             if let Some(p) = self.presence.get(&player).copied()
                 && Self::eligible_mode(p.game_mode)
                 && let Some(ws) = self.worlds.get_mut(&p.world)
@@ -1441,17 +1481,15 @@ impl Model {
             }
             self.drop_sleeper_on_ignore(player);
             if let Some(p) = self.presence.get(&player).copied() {
+                self.remove_vote(p.world, player);
                 self.cleanup_world(p.world);
             }
-        } else {
-            self.ignored.remove(&player);
-            if let Some(p) = self.presence.get(&player).copied()
-                && Self::eligible_mode(p.game_mode)
-            {
-                self.world_mut(p.world).eligible += 1;
-            }
+        } else if let Some(p) = self.presence.get(&player).copied()
+            && Self::eligible_mode(p.game_mode)
+        {
+            self.world_mut(p.world).eligible += 1;
         }
-        host.save_ignored(&self.ignored);
+        Ok(())
     }
 }
 

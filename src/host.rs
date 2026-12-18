@@ -144,12 +144,24 @@ impl Host for NativeHost {
     }
 
     fn load_ignored(&self) -> HashSet<PlayerId> {
-        let Ok(dir) = data_dir() else {
-            return HashSet::new();
+        let dir = match data_dir() {
+            Ok(dir) => dir,
+            Err(e) => {
+                self.log_warn(&format!(
+                    "locating plugin data directory: {}",
+                    e.message().unwrap_or("unknown error")
+                ));
+                return HashSet::new();
+            }
         };
         let path = dir.join("ignored.txt");
-        let Ok(text) = fs::read_to_string(&path) else {
-            return HashSet::new();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashSet::new(),
+            Err(e) => {
+                self.log_warn(&format!("reading {}: {e}", path.display()));
+                return HashSet::new();
+            }
         };
         let (set, warnings) = config::parse_ignored(&text);
         for warning in warnings {
@@ -158,14 +170,14 @@ impl Host for NativeHost {
         set
     }
 
-    fn save_ignored(&self, ignored: &HashSet<PlayerId>) {
-        let result = data_dir().and_then(|dir| {
-            config::save_ignored(&dir, ignored)
-                .map_err(|e| soulshale_plugin::Error::msg(format!("writing ignored.txt: {e}")))
-        });
-        if let Err(error) = result {
-            self.log_warn(error.message().unwrap_or("writing ignored.txt failed"));
-        }
+    fn save_ignored(&self, ignored: &HashSet<PlayerId>) -> std::result::Result<(), String> {
+        let dir = data_dir().map_err(|e| {
+            format!(
+                "locating plugin data directory: {}",
+                e.message().unwrap_or("unknown error")
+            )
+        })?;
+        config::save_ignored(&dir, ignored).map_err(|e| format!("writing ignored.txt: {e}"))
     }
 
     fn log_warn(&self, message: &str) {
