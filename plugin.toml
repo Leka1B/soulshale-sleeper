@@ -1,0 +1,10 @@
+# The package description the server reads before it loads the library.
+id = "soulshale-sleeper"
+name = "Sleeper"
+version = "1.0.0"
+api = "1.0"
+library = "soulshale_sleeper"
+threading = "serialized"
+# Idle ticks do nothing; a vote or skip only matters while players are online.
+sleep-safe = true
+description = "Skip the night by sleeping or voting."

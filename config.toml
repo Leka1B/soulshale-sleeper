@@ -1,0 +1,76 @@
+# Sleeper settings. Every key takes effect after a restart or `/sleep reload`.
+# Message text supports legacy `&` formatting when `format = "legacy"` and the
+# native markup subset (`<gold>`, `<#rrggbb>`, `<bold>`, ...) when `format = "native"`.
+
+# "legacy" (`&` codes) or "native" markup.
+format = "legacy"
+
+# Skip animation: advance world time towards `day_time` by `skip_speed` ticks per tick.
+use_animation = true
+# Percentage of eligible players that must sleep to skip the night (0 to 100).
+skip_percentage = 25
+# Ticks added per tick while the animation runs (at least 1).
+skip_speed = 100
+# Wait before a player entering a bed is counted.
+delay_sleep = false
+delay_seconds = 4
+# Send gameplay notices to the action bar instead of chat.
+actionbar_messages = false
+# While both this and `actionbar_messages` are true, resend the latest sleep info every second.
+persistent_sleep_info = false
+persistence_time = 30
+
+# Time of day to skip to (0 is 06:00; every 1000 is one hour).
+day_time = 0
+# Time from which sleeping counts as night and voting may start.
+night_time = 12542
+
+# Broadcast sleep info to the whole world instead of only the sleeper.
+broadcast_sleep_info = false
+
+# Voting on skipping the night.
+vote_skip = false
+yes_multiplier = 1
+no_multiplier = 1
+# Percentage of eligible players the net vote must reach (0 to 100).
+skip_vote_percent = 50
+block_beds_after_voting = false
+bossbar_vote_count = true
+actionbar_vote_count = false
+send_votes_on_start = true
+# `/sleep yes` and `/sleep no` may start a vote at night.
+start_without_sleep = false
+max_vote_time = 60
+limited_vote_time = false
+# Start a vote automatically at night, at most once per world per night.
+automatic_start = false
+
+[messages]
+sleep_info = "&aSleep > &7%percent% (%count%) out of a minimum of %percent_needed% sleeping."
+night_skip = [
+  "&aSleep > &7At least %percent_needed% of online users sleeping (%count%), skipping the night.",
+]
+ignored = "&cSleep > &7You are still being ignored for sleep calculations!"
+sleep_help_list = "&cInvalid command, valid subcommands are: "
+no_permission = "&cYou don't have permission for that."
+player_not_found = "&c%player% not found."
+self_ignore_off = "&aYou are no longer ignored from sleeping."
+self_ignore_on = "&cYou are now ignored from sleeping."
+other_ignore_off = "&a%player% is no longer ignored from sleeping."
+other_ignore_on = "&c%player% is now ignored from sleeping."
+other_already_ignored = "&c%player% is already ignored from sleeping."
+invalid_state = "&c%input% is not TRUE or FALSE."
+config_reloaded = "&aSleep config reloaded."
+only_players = "&cThis command can only be run by players."
+vote_title = "&aSleep > &7Vote below on skipping the night:"
+vote_yes = "&a&lYes"
+vote_no = "&c&lNo"
+voted_yes = "&aYou voted to skip the night."
+voted_no = "&aYou voted not to skip the night."
+no_vote = "&cYour world isn't voting on a night skip."
+already_yes = "&cYou have already voted yes."
+already_no = "&cYou have already voted no."
+vote_not_enabled = "&cVoting is not enabled."
+list_votes = "&7Votes: &aYes: &7%yes% &cNo: &7%no%"
+skip_by_vote = "&aSleep > &7The vote has decided to skip the night!"
+vote_timed_out = "&aSleep > &cThe vote ended without skipping the night."
