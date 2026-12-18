@@ -120,4 +120,4 @@ jobs:
         with:
           name: soulshale-sleeper-package
           path: dist
-      - run: gh release create "$GITHUB_REF_NAME" --title "soulshale-sleeper $GITHUB_REF_NAME" "dist/soulshale-sleeper-$VERSION.soul" dist/SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "soulshale-sleeper $GITHUB_REF_NAME" "dist/soulshale-sleeper-$VERSION.soul" dist/SHA256SUMS
