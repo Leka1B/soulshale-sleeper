@@ -2,7 +2,7 @@
 
 Date: 2026-12-19
 
-Status: basic functionality was confirmed in game on a live server (Docker server with loadbot clients): bed-based skipping (animated, non-animated and delayed), world tracking, commands/permissions/reload/persistence, vote menus and vote passing were exercised. Voting was not checked by a human through the real GUI; see the limits below.
+Status: the basic bed-based night skip was confirmed by the user playing in a GUI client on a live server. Voting has not been tested in game: it is covered only by headless bot/command-path runs and click JSON checks. The Docker/loadbot scenarios described below are headless runs, not in-game GUI checks; see the limits at the end.
 
 ## Environment
 
