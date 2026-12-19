@@ -2,6 +2,8 @@
 
 Date: 2026-12-19
 
+Status: basic functionality was confirmed in game on a live server (Docker server with loadbot clients): bed-based skipping (animated, non-animated and delayed), world tracking, commands/permissions/reload/persistence, vote menus and vote passing were exercised. Voting was not checked by a human through the real GUI; see the limits below.
+
 ## Environment
 
 - Windows 11 x64, Rust 1.99.0 (rustfmt, clippy), MSVC linker for Windows release build, Zig 0.14.1 wrapper for Linux cross link.
@@ -59,7 +61,7 @@ All scenarios used a flat world area built with `fill -3 99 -3 3 99 3 minecraft:
 3. Delayed sleep (`delay_sleep = true`, `delay_seconds = 1`, `use_animation = false`, `skip_percentage = 100`):
    - No count or skip at t+0.6s; count and skip messages arrived after the delay; time was 13000 at t+0.6s and 0 at t+6.8s.
 
-4. Voting and automatic timeout (two bots, voting enabled, `skip_percentage = 100`, `skip_vote_percent = 100`, actionbar and bossbar vote counts enabled):
+4. Voting and automatic timeout (two bots, voting enabled, `skip_percentage = 100`, `skip_vote_percent = 100`, actionbar and bossbar vote counts enabled). Vote commands and passing were driven by bots; a human has not checked voting through the GUI vote buttons:
    - Both bots received the vote menu once, with click JSON `{"click_event":{"action":"run_command","command":"/sleep yes"},...}` and the matching `/sleep no` button.
    - One vote did not pass 100%; the second vote passed, sent `The vote has decided to skip the night!`, skipped time to 0, and `/sleep votes` reported 0/0 afterward.
    - With `automatic_start = true`, `start_without_sleep = true`, `limited_vote_time = true`, `max_vote_time = 1`, the automatic vote timed out with the timeout message and did not restart on the same night.
@@ -99,5 +101,6 @@ All scenarios used a flat world area built with `fill -3 99 -3 3 99 3 minecraft:
 - Real GUI Minecraft client visual checks: actual mouse click on the Yes/No chat buttons, bossbar rendering, title display, and weather query in game. Click event wire JSON and command execution were verified through loadbot plus unit tests; bossbar and weather behavior are covered by unit fake-host tests and SDK source inspection.
 - Native two-world bossbar isolation, world unload/reload, disconnect during pending sleep/delay, respawn, and bed-leave recovery were not all driven through Docker scenarios; they are covered by model tests with the fake host.
 - The other three release targets (`aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`) and the GitHub release workflow's `package`/`publish` jobs were not executed locally. Only Linux x86_64 and Windows x86_64 were built and packaged here; the repo-local workflow defines all five targets and requires all five before publishing.
+- Voting was not checked by a human in game: the vote menu buttons were not clicked with a real GUI client, and no manual two-player vote was run. Bot-driven voting (command path), the vote menu click JSON and the timeout behavior are covered above.
 - Side-by-side Paper/Java parity was not run because no Paper server or GUI client was available. Intentional behavior differences follow the rewrite plan and README/config documentation.
 - RSS per world/player count was not measured; only allocation counts and struct sizes above were measured.
